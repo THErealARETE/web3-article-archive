@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Beyond Prompting: How LLMs Are Actually Changing Technical Documentation</title>
+    <meta property="article:published_time" content="2025-10-22T10:00:00Z" />
+    <meta name="publish_date" content="2025-10-22T10:00:00Z" />
+    <meta property="og:title" content="Beyond Prompting: How LLMs Are Actually Changing Technical Documentation" />
+    <meta property="og:type" content="article" />
+    <meta name="description" content="An honest look at what LLMs are actually doing to documentation workflows — the real gains, the new failure modes, and the questions nobody has good answers to yet.">
+    <style>
+        body { font-family: Georgia, serif; max-width: 800px; margin: 0 auto; padding: 2rem; line-height: 1.8; color: #1a1a1a; }
+        pre { background: #f4f4f4; padding: 1.2rem; border-left: 4px solid #555; overflow-x: auto; font-size: 0.88rem; }
+        blockquote { border-left: 4px solid #ccc; margin: 1.5rem 0; padding: 0.5rem 1.5rem; color: #555; font-style: italic; }
+        h2 { margin-top: 2.5rem; }
+        h3 { color: #333; }
+        code { background: #f0f0f0; padding: 0.1rem 0.35rem; border-radius: 3px; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+
+<h1>Beyond Prompting: How LLMs Are Actually Changing Technical Documentation</h1>
+
+<p>Let's have an honest conversation about the elephant in the repository.</p>
+
+<p>Large Language Models are genuinely reshaping how documentation gets produced. But a year into integrating them into my team's CI/CD pipelines, the reality looks nothing like the two versions people predicted: neither the utopian "AI writes everything and we go home" nor the dystopian "AI is making docs worse and we're all complicit." What actually happened is stranger and more interesting than either.</p>
+
+<p>The role hasn't disappeared. It's mutated. And I think it's worth being specific about how.</p>
+
+<hr>
+
+<h2>What LLMs Are Actually Good At (In This Context)</h2>
+
+<p>If you hate manually extracting parameter types from a 600-line Rust pallet to build a Markdown table, that suffering is largely over. LLMs are genuinely exceptional at deterministic, pattern-following extraction work.</p>
+
+<p>In practice, my team uses them as a parsing layer. We feed raw source code into the model and get back formatted OpenAPI specs, boilerplate code snippets, and structural skeletons. The workflow looks roughly like this:</p>
+
+<pre>
+  Source code (Rust/Solidity/TypeScript)
+          |
+          v
+  LLM prompt: "Extract all public functions, their params,
+  return types, and any inline comments. Output as OpenAPI YAML."
+          |
+          v
+  Draft spec → human review → merge
+</pre>
+
+<p>The output isn't always right, but it's always fast and usually close enough that the human review step takes minutes rather than hours. We're not replacing the review — we're dramatically shrinking the starting-from-zero cost.</p>
+
+<p>The cleaner way to think about it: the AI handles the <em>what</em> and the <em>how</em>. Humans still own the <em>why</em>. Every time I've tried to get an LLM to explain the architectural reasoning behind a design decision, it produces plausible-sounding text that misses the actual context. The model doesn't know that we made this tradeoff because of a specific mainnet incident three months ago. That context lives in people's heads, and it has to be written by people.</p>
+
+<hr>
+
+<h2>The Questions That Don't Have Good Answers Yet</h2>
+
+<p>Here's what I'm genuinely still wrestling with. I don't raise these as rhetorical concerns — I raise them because I think anyone building LLM-assisted documentation pipelines will hit them eventually.</p>
+
+<h3>The Hallucination Tax</h3>
+
+<p>When an LLM generates a code snippet, it looks incredibly convincing — clean formatting, sensible variable names, plausible import statements — even when it has quietly invented a function that doesn't exist in the current SDK version.</p>
+
+<p>The failure mode is invisible to anyone who doesn't run the code. A developer reads the snippet, trusts it because it looks professional, copies it into their project, and gets a confusing error that doesn't obviously trace back to the docs being wrong.</p>
+
+<p>My current mitigation: every AI-generated code snippet goes through a CI step that actually tries to compile or execute it before it reaches the published docs. It catches maybe 70% of hallucinations. The remaining 30% are things like deprecated-but-still-compiling function signatures that only fail at runtime against a specific contract state. I don't have a clean solution for that tier yet.</p>
+
+<h3>Are We Optimizing for Writers Instead of Readers?</h3>
+
+<p>It is cheaper than it has ever been to generate text. Five thousand words explaining a codebase in detail now takes about three minutes and a good prompt. The temptation is real.</p>
+
+<p>But developer empathy says the opposite: most developers don't want five thousand words. They want to reach a working "Hello World" in under two minutes. They want the one command that gets them unblocked. Verbose documentation feels thorough but often just adds surface area for confusion.</p>
+
+<p>LLMs, left to their own defaults, tend toward comprehensiveness. That's a problem when comprehensiveness is the enemy of clarity. The discipline of keeping docs minimal and example-forward has to come from the human in the loop, not the model.</p>
+
+<hr>
+
+<h2>Where This Is Heading</h2>
+
+<p>The most interesting near-term shift I see is toward documentation that is generated dynamically at read time rather than built statically at deploy time.</p>
+
+<p>The shape of this: a developer lands on a docs site. Instead of a generic "Getting Started" guide, the site reads context signals — their detected framework, their region's RPC endpoint, their local environment — and generates a personalized onboarding path that's specific to their setup. The underlying content is the same; the assembly and presentation is tailored.</p>
+
+<p>The role of a Documentation Engineer in that world isn't to write the output — it's to define the information architecture, curate the ground-truth source material, and build the guardrails that keep the dynamic generation from going off the rails. That's a systems architecture job more than a writing job.</p>
+
+<p>It's a meaningful shift. But I don't think it makes the role less necessary. If anything, the standards for the underlying source material get higher when that material is being recombined dynamically. Garbage in, garbage out, at scale and at speed.</p>
+
+<hr>
+
+<h2>The Honest Summary</h2>
+
+<p>LLMs have made the mechanical parts of documentation engineering significantly faster. They have also introduced a new class of subtle failure modes that require more careful quality gates, not fewer. And they have raised real questions about what "good documentation" even optimizes for that the field hasn't fully worked through yet.</p>
+
+<p>The engineers who will do well in this environment are the ones who treat AI as a capable but fallible collaborator — useful for first drafts and structural extraction, unreliable for nuance and context — rather than either a threat or a silver bullet.</p>
+
+<p>We aren't going anywhere. The job is just getting more interesting.</p>
+
+<p>If you're running LLM-assisted pipelines and have found better answers to any of the questions above, I'd genuinely like to hear about it in the comments.</p>
+
+</body>
+</html>

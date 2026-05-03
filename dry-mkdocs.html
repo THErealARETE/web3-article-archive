@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Mastering DRY Documentation in MkDocs</title>
+    <meta property="article:published_time" content="2025-01-07T10:00:00Z" />
+    <meta name="publish_date" content="2025-01-07T10:00:00Z" />
+    <meta property="og:title" content="Mastering DRY Documentation in MkDocs" />
+    <meta property="og:type" content="article" />
+    <meta name="description" content="If you wouldn't copy-paste logic in your codebase, why do it in your docs? Here's how MkDocs Snippets eliminate duplication and create a single source of truth for your documentation.">
+    <style>
+        body { font-family: Georgia, serif; max-width: 800px; margin: 0 auto; padding: 2rem; line-height: 1.8; color: #1a1a1a; }
+        pre { background: #f4f4f4; padding: 1.2rem; border-left: 4px solid #555; overflow-x: auto; font-size: 0.88rem; }
+        blockquote { border-left: 4px solid #ccc; margin: 1.5rem 0; padding: 0.5rem 1.5rem; color: #555; font-style: italic; }
+        h2 { margin-top: 2.5rem; }
+        h3 { color: #333; }
+        code { background: #f0f0f0; padding: 0.1rem 0.35rem; border-radius: 3px; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+
+<h1>Mastering DRY Documentation in MkDocs</h1>
+
+<p>One of the clearest red flags in a codebase is duplicated logic. We treat copy-paste code as a smell worth refactoring because it creates two places to maintain what should be one thing. When the requirement changes, someone updates one copy and misses the other.</p>
+
+<p>In technical documentation, we do this constantly and without much guilt. The same installation steps appear on ten different tutorial pages. The same version number is hardcoded in eight places. The same warning callout lives in a dozen files.</p>
+
+<p>Then the SDK version changes. The hunt begins.</p>
+
+<p>If you're using MkDocs, there's a clean, native way to stop doing this. It's called Snippets, and it's the closest thing documentation has to a function definition.</p>
+
+<hr>
+
+<h2>The Problem in Concrete Terms</h2>
+
+<p>Imagine you maintain a developer portal with fifteen tutorial pages. Each one starts with a "Prerequisites" section that lists the required tools and versions:</p>
+
+<pre>
+docs/
+  tutorials/
+    getting-started.md       # has Prerequisites section
+    staking-guide.md         # has Prerequisites section (copy-pasted)
+    governance-tutorial.md   # has Prerequisites section (copy-pasted again)
+    ... 12 more
+</pre>
+
+<p>The Polkadot SDK version your docs depend on moves from <code>v1.2.0</code> to <code>v1.5.0</code>. You now have to open every one of those files, find the version string, and update it manually. Repeat for every future version bump.</p>
+
+<p>This is where documentation lag begins and accuracy slowly dies. Not dramatically — just one missed file at a time.</p>
+
+<hr>
+
+<h2>The Solution: Snippets</h2>
+
+<p>The <code>pymdownx.snippets</code> extension, which ships with MkDocs Material, lets you extract repeated content into a shared file and reference it from anywhere. One source, many pages.</p>
+
+<p>First, enable it in your <code>mkdocs.yml</code>:</p>
+
+<pre><code>markdown_extensions:
+  - pymdownx.snippets:
+      base_path: docs/includes</code></pre>
+
+<p>Then create your shared content file:</p>
+
+<pre><code># docs/includes/prerequisites.md
+
+## Prerequisites
+
+Before you begin, make sure you have the following installed:
+
+- **Polkadot SDK** v1.5.0 or later
+- **Node.js** v20 or later
+- **Rust** (stable toolchain)</code></pre>
+
+<p>Now, instead of copy-pasting that block into every tutorial, you drop a single line:</p>
+
+<pre><code>## Getting Started
+
+--8&lt;-- "includes/prerequisites.md"
+
+Now that your environment is set up, let's connect to the network...
+</code></pre>
+
+<p>MkDocs expands that tag at build time. Every page that references the snippet gets the current content of that file. When the version number changes, you update one file, rebuild, and every tutorial reflects the change automatically.</p>
+
+<hr>
+
+<h2>Going Further: Embedding Live Source Code</h2>
+
+<p>Snippets become significantly more powerful when you use them to pull in actual source code from your repository rather than maintaining code blocks in Markdown files.</p>
+
+<p>Instead of this — a code block you have to remember to update:</p>
+
+<pre><code>```typescript
+// This snippet is manually maintained and may be out of date
+const client = new PolkadotClient({
+  rpc: 'wss://rpc.polkadot.io',
+  timeout: 30000
+})
+```</code></pre>
+
+<p>You write this:</p>
+
+<pre><code>--8&lt;-- "src/examples/connect-client.ts"</code></pre>
+
+<p>And that file is the real, compilable, tested source code from your repo. The benefits are not abstract:</p>
+
+<ul>
+    <li><strong>One source of truth.</strong> When the core engineers update the SDK example, the documentation updates on the next build without any documentation team involvement.</li>
+    <li><strong>No syntax errors in docs.</strong> You are pulling from code that your CI suite has already run. If the snippet compiled, it's valid.</li>
+    <li><strong>Clean Markdown files.</strong> Your <code>.md</code> files stay readable and focused on explanation rather than cluttered with 200-line code blocks.</li>
+</ul>
+
+<p>You can even pull specific line ranges if you only want part of a file:</p>
+
+<pre><code>--8&lt;-- "src/examples/connect-client.ts:10:25"</code></pre>
+
+<hr>
+
+<h2>Practical Folder Structure</h2>
+
+<p>Here's the structure I've settled on after a few iterations:</p>
+
+<pre>
+docs/
+  includes/               # Shared snippet files
+    prerequisites.md      # Tool versions, common setup
+    warnings/
+      mainnet-warning.md  # Reusable callout blocks
+      beta-notice.md
+  tutorials/
+    getting-started.md    # Uses --8<-- "includes/prerequisites.md"
+    staking-guide.md      # Uses --8<-- "includes/prerequisites.md"
+src/
+  examples/               # Real, tested source code
+    connect-client.ts     # Embedded directly into docs via Snippets
+    staking-flow.ts
+</pre>
+
+<p>The <code>includes/</code> directory holds content that's about documentation — shared callouts, version tables, prerequisite blocks. The <code>src/examples/</code> directory holds content that's about code — actual runnable examples that happen to be displayed in the docs.</p>
+
+<hr>
+
+<h2>The Mindset Behind the Tool</h2>
+
+<p>Snippets are a small feature with a large implication: documentation should be as modular and maintainable as the code it describes.</p>
+
+<p>Every time you find yourself reaching for <em>Cmd+C</em> on a block of documentation content, that's the question worth asking: should this be an abstraction? If the answer is yes — if this block will need to stay in sync across multiple pages as the project evolves — make it a snippet.</p>
+
+<p>The short-term cost is a few minutes of setup. The long-term payoff is documentation that doesn't silently diverge from itself every time a version number changes.</p>
+
+</body>
+</html>

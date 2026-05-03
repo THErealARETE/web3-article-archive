@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Testing and Documentation: Brothers from the Same Mother</title>
+    <meta property="article:published_time" content="2025-03-10T10:00:00Z" />
+    <meta name="publish_date" content="2025-03-10T10:00:00Z" />
+    <meta property="og:title" content="Testing and Documentation: Brothers from the Same Mother" />
+    <meta property="og:type" content="article" />
+    <meta name="description" content="How Anvil, Vitest, and Pytest turned my documentation from a static liability into a tested, high-confidence asset — and why every doc engineer should think like a QA engineer.">
+    <style>
+        body { font-family: Georgia, serif; max-width: 800px; margin: 0 auto; padding: 2rem; line-height: 1.8; color: #1a1a1a; }
+        pre { background: #f4f4f4; padding: 1.2rem; border-left: 4px solid #555; overflow-x: auto; font-size: 0.88rem; }
+        blockquote { border-left: 4px solid #ccc; margin: 1.5rem 0; padding: 0.5rem 1.5rem; color: #555; font-style: italic; }
+        h2 { margin-top: 2.5rem; }
+        h3 { color: #333; }
+        code { background: #f0f0f0; padding: 0.1rem 0.35rem; border-radius: 3px; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+
+<h1>Testing and Documentation: Brothers from the Same Mother</h1>
+
+<p>There is a persistent myth in software engineering that testing and documentation are two entirely different disciplines — that testing belongs to QA engineers in the trenches while documentation belongs to technical writers polishing prose somewhere else.</p>
+
+<p>In the high-stakes world of Web3, this separation is a recipe for disaster.</p>
+
+<p>After spending months integrating Anvil, Vitest, and Pytest into my documentation workflow, I've come to see testing and documentation as fundamentally the same activity: both are about <strong>proving state and guaranteeing outcomes</strong>. The only difference is the audience. Tests prove things to machines. Documentation proves things to people.</p>
+
+<p>Once you start thinking that way, the idea of writing documentation you haven't tested starts to feel as strange as shipping code you haven't tested.</p>
+
+<hr>
+
+<h2>The Web3-Specific Problem: State Drift</h2>
+
+<p>If you've ever followed a Web3 tutorial, you know the pain. You copy a smart contract interaction snippet, run it, and it fails. Not because your code is wrong. Because the testnet state drifted, the RPC endpoint went down, or the contract was silently deprecated two weeks after the tutorial was published.</p>
+
+<p>Writing documentation against a live testnet is like building a house on quicksand. The foundation looks solid until the moment it isn't, and when it gives way, your users are the ones who fall through.</p>
+
+<p>The solution is to treat documentation examples like production code: pinned dependencies, controlled environments, automated checks that catch breakage before users do.</p>
+
+<hr>
+
+<h2>Tier 1: Deterministic Blockchain State with Anvil</h2>
+
+<p>Anvil, part of the Foundry toolkit, is a local Ethereum node with one killer feature for documentation: mainnet forking. You can pin your local environment to a specific block height and get a completely deterministic, reproducible blockchain state.</p>
+
+<p>Instead of asking developers to hunt for testnet faucets or hope the public RPC is up, my tutorials start with one command:</p>
+
+<pre><code># Fork mainnet at a specific block so every reader starts from the same state
+anvil --fork-url $ETH_RPC_URL --fork-block-number 19500000</code></pre>
+
+<p>Every developer running this command gets the exact same blockchain state I had when I wrote the guide. Contract addresses resolve. Token balances exist. Transactions succeed. The cognitive overhead of "environment setup" drops to near zero, and the tutorial does what tutorials are supposed to do: teach the concept, not fight the infrastructure.</p>
+
+<p>The hidden benefit: when I update a tutorial, I update the block number. That single change keeps the whole example reproducible indefinitely.</p>
+
+<hr>
+
+<h2>Tier 2: Validating User Journeys with Vitest</h2>
+
+<p>Anvil handles the blockchain layer. Vitest handles the TypeScript glue around it.</p>
+
+<p>When I document a new SDK method or a React hook for a Web3 dashboard, I don't just write the example and move on. I write a Vitest test for it that lives alongside the documentation source:</p>
+
+<pre><code>// docs/examples/useVaultBalance.test.ts
+import { describe, it, expect } from 'vitest'
+import { renderHook } from '@testing-library/react'
+import { useVaultBalance } from '@myprotocol/sdk'
+
+describe('useVaultBalance', () => {
+  it('returns the formatted balance for a given address', async () => {
+    const { result } = renderHook(() =>
+      useVaultBalance('0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266')
+    )
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    expect(result.current.balance).toMatch(/^\d+\.\d{2}$/)
+  })
+})</code></pre>
+
+<p>This test runs in CI on every merge. If a library update changes a function signature, the test fails. I get a notification. The outdated snippet never reaches a developer.</p>
+
+<p>It's a small investment per example — maybe ten extra minutes of setup — that pays back every time the underlying library changes and I catch the breakage before users do.</p>
+
+<hr>
+
+<h2>Tier 3: Proactive Monitoring with Pytest</h2>
+
+<p>For backend integrations, Python-based APIs, and indexing services, Pytest serves a slightly different role: not just validation, but early warning.</p>
+
+<p>The pattern I use is "executable documentation" — Pytest tests that double as the canonical reference for how an API behaves:</p>
+
+<pre><code># docs/examples/test_indexer_api.py
+import requests
+
+BASE_URL = "https://api.myprotocol.xyz"
+
+def test_get_vault_events_returns_expected_shape():
+    response = requests.get(f"{BASE_URL}/v1/events", params={"vault": "0x1234"})
+    assert response.status_code == 200
+    data = response.json()
+    assert "events" in data
+    assert all("blockNumber" in e for e in data["events"])</code></pre>
+
+<p>These tests run on a schedule — every six hours in our case. If the backend engineers change a response structure, the Pytest suite catches it and opens an automated issue. I find out about the breaking change the same day it happens, not when a frustrated developer files a GitHub issue two weeks later.</p>
+
+<p>That's the shift I care about most: moving from reactive (fixing things after they break) to proactive (catching breakage before users see it).</p>
+
+<hr>
+
+<h2>The Three-Tier Quality Gate</h2>
+
+<p>Together, these tools create a documentation pipeline that mirrors a production testing suite:</p>
+
+<pre>
++----------------------------------------------------------+
+|  Tier 1 — Unit (Vitest)                                  |
+|  Validates frontend snippets and SDK usage examples      |
+|  Runs on: every PR                                       |
++----------------------------------------------------------+
+|  Tier 2 — Integration (Pytest)                           |
+|  Validates backend API responses and indexer behavior    |
+|  Runs on: every PR + scheduled every 6 hours             |
++----------------------------------------------------------+
+|  Tier 3 — On-chain (Anvil)                               |
+|  Validates transaction flows against forked mainnet      |
+|  Runs on: every release                                  |
++----------------------------------------------------------+
+</pre>
+
+<p>Nothing reaches the published docs site without passing all three tiers relevant to it. That standard has caught more outdated examples than I expected — and that's the point. The failure rate of documentation examples, in my experience, is higher than most teams want to admit. We just usually don't measure it.</p>
+
+<hr>
+
+<h2>The Mindset Shift</h2>
+
+<p>The practical tooling is important, but the mindset shift matters more.</p>
+
+<p>If you think of documentation as prose — something you write, review, publish, and then mostly leave alone — then testing feels like extra work. Why would you test writing?</p>
+
+<p>But if you think of documentation as executable specifications — claims about what your system does that should be verifiable and falsifiable — then testing is just how you know those claims are still true.</p>
+
+<p>In Web3 especially, your documentation <em>is</em> your interface. Developers don't have access to your internal codebase. They have your docs and your ABI. If the docs lie, the integration breaks. That's not a documentation problem; it's a reliability problem.</p>
+
+<p>A Documentation Engineer who doesn't know how to write a test is, in this environment, writing fiction. The test suite is what turns assumptions into guarantees.</p>
+
+</body>
+</html>

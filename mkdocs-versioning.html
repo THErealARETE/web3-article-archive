@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Managing the Multiverse: Clean Versioning in MkDocs with Mike</title>
+    <meta property="article:published_time" content="2024-11-22T10:00:00Z" />
+    <meta name="publish_date" content="2024-11-22T10:00:00Z" />
+    <meta property="og:title" content="Managing the Multiverse: Clean Versioning in MkDocs with Mike" />
+    <meta property="og:type" content="article" />
+    <meta name="description" content="One live docs site that tries to cover every version is a trap. Here's how mike gives every version of your software its own URL, its own docs, and a clean dropdown to navigate between them.">
+    <style>
+        body { font-family: Georgia, serif; max-width: 800px; margin: 0 auto; padding: 2rem; line-height: 1.8; color: #1a1a1a; }
+        pre { background: #f4f4f4; padding: 1.2rem; border-left: 4px solid #555; overflow-x: auto; font-size: 0.88rem; }
+        blockquote { border-left: 4px solid #ccc; margin: 1.5rem 0; padding: 0.5rem 1.5rem; color: #555; font-style: italic; }
+        h2 { margin-top: 2.5rem; }
+        h3 { color: #333; }
+        code { background: #f0f0f0; padding: 0.1rem 0.35rem; border-radius: 3px; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+
+<h1>Managing the Multiverse: Clean Versioning in MkDocs with Mike</h1>
+
+<p>In the Web3 space, things move fast. One week you're shipping v1.0. The next week there's a v2.0-beta on testnet and two teams of developers trying to maintain integrations against both simultaneously.</p>
+
+<p>The most common documentation mistake I see in fast-moving protocols is maintaining a single "live" site that tries to cover every version at once. You end up with a page littered with banners like <em>"Note: This function only exists in v2.0"</em> and <em>"If you're on v0.9, ignore the next section."</em> The page looks like a terms-and-conditions document — full of conditional clauses and version-specific asterisks that make it hard to know which parts apply to you.</p>
+
+<p>There's a better way. If you're using MkDocs, it's called <code>mike</code>.</p>
+
+<hr>
+
+<h2>What Mike Actually Does</h2>
+
+<p><code>mike</code> is a versioning tool built specifically for MkDocs. The core idea is simple: instead of overwriting your docs site on every release, <code>mike</code> keeps each version as a separate directory in your <code>gh-pages</code> branch.</p>
+
+<p>The result looks like this:</p>
+
+<pre>
+gh-pages branch:
+  /
+  ├── 0.9/          <- docs for v0.9, still there, still accurate
+  ├── 1.0/          <- docs for v1.0
+  ├── 2.0-beta/     <- docs for the current beta
+  ├── latest/       <- alias pointing to 1.0 (stable)
+  └── versions.json <- the version list the dropdown reads from
+</pre>
+
+<p>Each version lives at a clean URL (<code>/docs/1.0/setup</code>, <code>/docs/2.0-beta/setup</code>). Developers bookmarking a page stay on the version they were reading. The version selector dropdown in the header lets them switch without hunting through a changelog.</p>
+
+<hr>
+
+<h2>The Workflow</h2>
+
+<p>Once <code>mike</code> is installed (<code>pip install mike</code>), the release workflow is one command:</p>
+
+<pre><code># When you ship v1.0 as the new stable release:
+mike deploy 1.0 latest --update-aliases --push
+
+# When you want to preview a beta without affecting "latest":
+mike deploy 2.0-beta --push
+
+# To remove an old version that nobody should be using anymore:
+mike delete 0.8 --push</code></pre>
+
+<p>The <code>--update-aliases</code> flag is what moves the <code>latest</code> pointer. Before you run it, <code>latest</code> points to <code>0.9</code>. After, it points to <code>1.0</code>. The old <code>0.9</code> docs don't go anywhere — they stay at <code>/docs/0.9/</code> indefinitely.</p>
+
+<p>To wire this into CI so it happens automatically on release, the GitHub Actions step looks like this:</p>
+
+<pre><code>- name: Deploy docs for new release
+  run: |
+    git fetch origin gh-pages --depth=1
+    mike deploy ${{ github.ref_name }} latest --update-aliases --push
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}</code></pre>
+
+<p>Tag a release, the workflow runs, the versioned docs are live within two minutes.</p>
+
+<hr>
+
+<h2>Configuring the Version Dropdown</h2>
+
+<p>To get the version selector visible in the site header, add this to your <code>mkdocs.yml</code>:</p>
+
+<pre><code>extra:
+  version:
+    provider: mike
+    default: latest</code></pre>
+
+<p>MkDocs Material reads the <code>versions.json</code> that <code>mike</code> maintains and renders the dropdown automatically. No custom JavaScript, no manual list to maintain.</p>
+
+<hr>
+
+<h2>Why This Matters for Developer Experience</h2>
+
+<p>The versioning problem is fundamentally a trust problem. When a developer can't tell whether the documentation they're reading applies to their version, they stop trusting the documentation. They start filing issues asking questions that are already answered — in the version of the docs they can't find. They maintain their own notes. They ask in Discord instead.</p>
+
+<p>Versioned docs with clear URLs eliminate a whole category of that ambiguity. The developer on v0.9 goes to <code>/docs/0.9/</code>. The developer on <code>latest</code> goes to <code>/docs/latest/</code>. They both get documentation that accurately describes their version of the software, without having to parse conditional callouts.</p>
+
+<blockquote>
+The practical payoff I've seen: the volume of "does this still apply to version X" questions in community support channels drops noticeably within a few weeks of versioned docs going live. Developers can answer that question themselves by switching versions and checking.
+</blockquote>
+
+<hr>
+
+<h2>When You Don't Need This</h2>
+
+<p>Worth being direct: if your protocol has a stable API that doesn't change between releases, versioned docs are overhead without payoff. <code>mike</code> is the right tool when different versions of your software behave differently in ways that matter to developers. If your changelog is mostly "performance improvements" and "bug fixes," a single set of docs with a changelog page is simpler and good enough.</p>
+
+<p>The question to ask: are developers regularly getting confused about whether documentation applies to their version? If yes, versioning solves that. If the question almost never comes up, it probably won't.</p>
+
+<hr>
+
+<h2>The Takeaway</h2>
+
+<p>Documentation shouldn't just be a snapshot of today — it should be a record of the project's evolution. Every version of your software that's running in production deserves documentation that accurately describes how it works, not documentation that describes how the current version works with a footnote.</p>
+
+<p><code>mike</code> is a lightweight way to get there. One command per release, clean URLs, a version dropdown that just works. It's the kind of thing that seems optional until the moment a developer tells you they built against the wrong version because the docs didn't make the difference clear.</p>
+
+<p>Are you versioning your docs, or just overwriting them?</p>
+
+</body>
+</html>
