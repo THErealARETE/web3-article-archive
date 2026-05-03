@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Building the Pipeline: Automated Web3 Docs in Practice (Part 2)</title>
+    <meta property="article:published_time" content="2026-02-06T10:00:00Z" />
+    <meta name="publish_date" content="2026-02-06T10:00:00Z" />
+    <meta property="og:title" content="Building the Pipeline: Automated Web3 Docs in Practice (Part 2)" />
+    <meta property="og:type" content="article" />
+    <meta name="description" content="The actual implementation: NatSpec linting, GitHub Actions workflow, deployment address injection, and the failures I hit along the way.">
+    <style>
+        body { font-family: Georgia, serif; max-width: 800px; margin: 0 auto; padding: 2rem; line-height: 1.8; color: #1a1a1a; }
+        pre { background: #f4f4f4; padding: 1.2rem; border-left: 4px solid #555; overflow-x: auto; font-size: 0.88rem; }
+        blockquote { border-left: 4px solid #ccc; margin: 1.5rem 0; padding: 0.5rem 1.5rem; color: #555; font-style: italic; }
+        h2 { margin-top: 2.5rem; }
+        h3 { color: #333; }
+        code { background: #f0f0f0; padding: 0.1rem 0.35rem; border-radius: 3px; font-size: 0.9em; }
+    </style>
+</head>
+<body>
+
+<h1>Building the Pipeline: Automated Web3 Docs in Practice (Part 2)</h1>
+
+<p>In Part 1, I laid out the problem — documentation drift in Web3 is a safety issue, not just a developer experience complaint — and walked through the architecture of an automated docs pipeline built on Foundry, GitHub Actions, and Docusaurus.</p>
+
+<p>This part is the implementation. Here's exactly how I built each layer, what broke, and what I'd change if I were starting from scratch today.</p>
+
+<hr>
+
+<h2>Step 1: NatSpec That Actually Gets Read</h2>
+
+<p>NatSpec is Solidity's native documentation comment format. Most teams use it sporadically or not at all. Before you can automate doc generation, you need consistent comments — and consistency doesn't happen without enforcement.</p>
+
+<p>Here's the pattern I enforced via a linting rule in CI:</p>
+
+<pre><code>// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+/// @title VaultCore
+/// @notice The primary vault contract for depositing and withdrawing collateral.
+/// @dev Uses ERC-4626 share accounting. All amounts are in the vault's underlying token.
+contract VaultCore {
+
+    /// @notice Deposits `assets` into the vault and mints shares to `receiver`.
+    /// @dev Emits a {Deposit} event. Reverts if the vault is paused.
+    /// @param assets The amount of underlying token to deposit.
+    /// @param receiver The address that will receive the minted vault shares.
+    /// @return shares The number of vault shares minted to `receiver`.
+    function deposit(uint256 assets, address receiver)
+        public
+        returns (uint256 shares)
+    {
+        // ...
+    }
+}</code></pre>
+
+<p>The linting rule is a simple check in a GitHub Actions step — if a public or external function is missing <code>@notice</code>, the build fails. Harsh, but it works. After about two weeks of people getting their PRs bounced, the habit forms.</p>
+
+<blockquote>
+One early mistake: the rule required <em>any</em> comment, not a <em>useful</em> one. Within a week I was seeing things like <code>/// @notice This function deposits.</code> That passes the linter and is completely useless. The fix was a peer review norm — reviewers were asked to flag drive-by comments the same way they'd flag a misleading variable name. You can't lint your way to good writing.
+</blockquote>
+
+<hr>
+
+<h2>Step 2: The GitHub Actions Workflow</h2>
+
+<p>This is the core of the pipeline. Every time a PR merges to <code>main</code>, this workflow runs:</p>
+
+<pre><code>name: Build and Deploy Docs
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  build-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Compile contracts and generate ABIs
+        run: forge build
+
+      - name: Generate NatSpec docs
+        run: forge doc --out docs/reference/contracts
+
+      - name: Inject deployment addresses
+        run: node scripts/inject-deployments.js
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install and build docs site
+        working-directory: docs
+        run: |
+          npm ci
+          npm run build
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: docs/build</code></pre>
+
+<p>A few things worth calling out:</p>
+
+<ul>
+    <li>Foundry is pinned via the toolchain action — more on why in the failures section below</li>
+    <li>The <code>inject-deployments.js</code> step runs before the Docusaurus build, so the generated addresses page is included in the static output</li>
+    <li>The deploy step uses a third-party action (<code>peaceiris/actions-gh-pages</code>) rather than the native Pages deploy, because it gives cleaner control over the publish directory</li>
+</ul>
+
+<hr>
+
+<h2>Step 3: Deployment Address Injection</h2>
+
+<p>Every serious Web3 project tracks deployed contract addresses somewhere. Mine lives in a <code>deployments.json</code> at the repo root:</p>
+
+<pre><code>{
+  "mainnet": {
+    "VaultCore": {
+      "address": "0x1234...abcd",
+      "deployedAt": "2025-09-12",
+      "version": "2.1.0"
+    }
+  },
+  "arbitrum": {
+    "VaultCore": {
+      "address": "0x5678...efgh",
+      "deployedAt": "2025-09-14",
+      "version": "2.1.0"
+    }
+  }
+}</code></pre>
+
+<p>The injection script reads this file and generates a Markdown page from it. Every deploy, the addresses page is regenerated from this single source of truth. No one ever manually edits the addresses page.</p>
+
+<pre><code>// scripts/inject-deployments.js
+const fs = require('fs');
+const deployments = require('../deployments.json');
+
+let output = '# Deployed Contracts\n\n';
+output += '> Auto-generated on every release. Do not edit manually.\n\n';
+
+for (const [network, contracts] of Object.entries(deployments)) {
+  output += `## ${network.charAt(0).toUpperCase() + network.slice(1)}\n\n`;
+  output += '| Contract | Address | Version | Deployed |\n';
+  output += '|----------|---------|---------|----------|\n';
+
+  for (const [name, info] of Object.entries(contracts)) {
+    output += `| ${name} | \`${info.address}\` | ${info.version} | ${info.deployedAt} |\n`;
+  }
+  output += '\n';
+}
+
+fs.writeFileSync('docs/reference/deployments.md', output);
+console.log('Deployment addresses injected.');</code></pre>
+
+<p>This pattern — machine-generated Markdown committed to the docs directory — is cleaner than trying to fetch live data at build time. It's reproducible, diffable, and doesn't depend on an RPC endpoint being available during the CI run.</p>
+
+<hr>
+
+<h2>What the Output Looks Like</h2>
+
+<p>After a few months running this, here's how the docs site breaks down:</p>
+
+<pre>
+Section                    | Source                       | Frequency      | Maintained By
+---------------------------|------------------------------|----------------|---------------
+/reference/contracts/      | NatSpec via forge doc        | Every merge    | Automated
+/reference/abis/           | Forge compilation artifacts  | Every merge    | Automated
+/reference/deployments/    | deployments.json             | Every release  | Automated
+/guides/                   | Hand-written MDX             | Quarterly      | Team
+/changelog/                | Git tags + release notes     | Every release  | Automated
+</pre>
+
+<p>About 70% of the docs site by page count is fully automated. The remaining 30% — the conceptual guides, architecture overview, integration tutorials — is hand-written and rarely changes. That's the right ratio. Automate what changes with the code; write by hand what requires judgment.</p>
+
+<hr>
+
+<h2>The Failures Worth Mentioning</h2>
+
+<p>Nothing shipped clean the first time. Here's what broke.</p>
+
+<h3>The docs site broke on every Foundry upgrade</h3>
+
+<p>The output format of <code>forge doc</code> changed between minor versions, which silently broke the Docusaurus sidebar config. The symptom was pages generating but not appearing in the nav. I fixed it by pinning the Foundry version in the Actions workflow and adding a smoke test — just checking that a known function name appears somewhere in the generated output — before the Docusaurus build step.</p>
+
+<h3>ABI files in the docs repo caused merge conflicts</h3>
+
+<p>Early on I committed generated ABI JSON files into the docs directory. Two engineers merging at the same time would both regenerate slightly different versions (different build timestamps in the metadata) and create conflicts on every PR. The fix: generated files go into a <code>.gitignore</code>d output directory. They're never committed — they're always rebuilt fresh from the source of truth during CI.</p>
+
+<h3>The docs build wasn't blocking merges</h3>
+
+<p>For a while the docs build ran as a separate optional job. If it failed — say, a malformed NatSpec tag — the tests still passed and the PR could merge. That's the wrong signal. I moved the docs build into the same required check as the contract tests. Now a broken NatSpec comment blocks the PR the same way a failing unit test does.</p>
+
+<hr>
+
+<h2>Is This Worth It for a Small Team?</h2>
+
+<p>The honest answer is: it depends on how often your interfaces change.</p>
+
+<p>If you're shipping a protocol that's mostly stable and your team is two or three people, a well-organized wiki and a strong norm of updating docs in the same PR as the contract change will get you surprisingly far. The setup cost of this pipeline might not pay off for months.</p>
+
+<p>But if you're shipping upgrades frequently — if your ABI is genuinely different between protocol versions, if you're multi-chain and tracking addresses across five networks — the manual approach doesn't scale. The errors compound. The time spent reconciling stale docs starts to exceed the time you'd have spent building the pipeline.</p>
+
+<p>My rough heuristic: if your contract interfaces change more than twice a month, automate. If they change less, start with discipline and revisit in six months.</p>
+
+<hr>
+
+<h2>What I'd Do Differently</h2>
+
+<p>One thing I'd change: I'd look harder at using <a href="https://github.com/ApeWorX/ape">Ape</a> instead of Foundry for the compilation step. Ape's plugin system makes it easier to hook into the compilation lifecycle and do custom processing — like validating that every event in the ABI has a corresponding NatSpec entry — without maintaining a separate script. Foundry is faster, but Ape is more composable for this kind of tooling work.</p>
+
+<p>I'd also write a proper changelog generator from day one rather than bolting it on later. Pulling structured release notes from git tags is straightforward, but retrofitting it onto a repo that already has 60 tags and inconsistent commit message formats is a weekend of cleanup you don't want.</p>
+
+<hr>
+
+<h2>Wrapping Up</h2>
+
+<p>The best documentation system is the one that doesn't require anyone to remember to do anything. In Web3, where the cost of a wrong interface spec is measured in more than just developer frustration, that's not an abstract engineering principle — it's a practical risk management decision.</p>
+
+<p>The pipeline I've described across these two posts isn't complex. The individual pieces — Foundry, GitHub Actions, Docusaurus — are all well-documented and widely used. The insight is just in how they connect: every time code changes, the docs that describe that code are regenerated automatically, and no human has to decide whether to update them.</p>
+
+<p>That's it. That's the whole trick.</p>
+
+<p>If you're building something similar or have questions about any specific part of the setup, the comments are open.</p>
+
+</body>
+</html>
